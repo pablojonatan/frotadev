@@ -1,0 +1,10 @@
+--- a/agent_kanban/server/static/index.html
++++ b/agent_kanban/server/static/index.html
+@@ -64,6 +64,7 @@
+         <kbd class="search-kbd">/</kbd>
+       </div>
+       <button class="icon-btn" id="search-btn" type="button" aria-label="Search tasks" data-icon="search"></button>
++      <a class="btn" href="/swipe" title="Revisar cards arrastando" style="text-decoration:none;margin-right:6px">👆 Revisar</a>
+       <button class="btn btn-primary" id="new-btn" type="button" aria-label="New task" title="New task (n)"><span data-icon="plus"></span><span>New task</span></button>
+     </header>
+ 

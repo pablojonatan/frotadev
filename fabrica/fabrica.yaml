@@ -1,0 +1,244 @@
+# fabrica.yaml: declaração única da fábrica do Pablo (versão 1, 01/01/2027).
+# Estrutura de topo inspirada no Open Factory Spec v0.2.0 (warpdotdev/open-factory-spec):
+# factory.yaml (schemaVersion, name, repositories, secrets, workerDefaults, scorerDefaults, blueprint)
+# + workers, runners, automations, scorers e benchmarks, tudo reunido num arquivo só.
+# Campos próprios da fábrica ficam sob "x-" (o spec reserva esse prefixo para extensões).
+# Só declarativo: nada aqui é lido pelo worker ainda. Validar com: python3 fabrica_check.py
+# Segredos: só NOMES de variável ou de arquivo. Nunca valores.
+
+schemaVersion: "0.2.0"
+name: fabrica-pablo
+description: Fábrica de software do Pablo (sites para negócio local), operada pelo Grok Bot.
+x-versao: 1
+x-fuso: America/Bahia
+
+repositories:
+  - owner: pablo
+    name: fabrica
+    x-caminho: /workspace/fabrica   # nada é aplicado aqui nem em produção sem ok do Pablo (R08)
+
+# Nomes de segredos (o spec exige só nomes). Onde cada chave mora:
+secrets:
+  - ADAPTION_API_KEY        # arquivo apontado por ADAPTION_API_KEY_FILE (chmod 600)
+  - AI_GATEWAY_API_KEY      # Token Pass da Vercel
+  - OPENCODE_API_KEY        # OpenCode Go da conta principal e Zen
+x-segredos:
+  regra: R15
+  nunca_em: [log, card, arquivo_txt, recibo]
+  na_vps: arquivo chmod 600 do usuário akdemo
+
+workerDefaults:
+  model: deepseek-v4.1-flash-1017
+  runner: box
+scorerDefaults:
+  model: qwen4-35b-a3b      # juiz (R21)
+
+# ---------- Ambientes (runners no spec) ----------
+runners:
+  box:
+    description: Computador do Grok Bot, onde rodam worker, refinamento e recibos.
+    platform: { os: linux }
+  vps:
+    description: GamerLife VPS (Tailscale), agent-kanban como usuário akdemo.
+    platform: { os: linux }
+    x-servicos:
+      quadro: http://<TAILNET_HOST>:8765/
+      recibos: http://<TAILNET_HOST>:8766/
+
+# ---------- Provedores de modelo, na ordem de uso (R16–R20) ----------
+x-provedores:
+  ordem:
+    - id: adaption
+      prioridade: 1
+      uso: trabalho interno, sem dado de cliente
+      base_url: https://api.prod.adaptionlabs.ai/api/v1
+      modelos: [deepseek-v4.1-flash-1017, qwen4-35b-a3b, glm-5.3-flash, glm-5.2]
+      modelo: deepseek-v4.1-flash-1017
+      chave: env:ADAPTION_API_KEY   # ou ADAPTION_API_KEY_FILE
+      limite: 25 req/min
+      reasoning_effort: { padrao: low, evitar: [medium], se_medium: usar low }
+      regra: R16
+    - id: vercel-token-pass
+      prioridade: 2
+      uso: dado de cliente, ou quando a Adaption falha ou está limitada
+      base_url: https://ai-gateway.vercel.sh/v1
+      modelo: deepseek/deepseek-v4.1-flash
+      chave: env:AI_GATEWAY_API_KEY
+      regra: R17
+    - id: opencode-go-principal
+      prioridade: 3
+      uso: 3a opção
+      base_url: https://opencode.ai/zen/go/v1
+      modelo: deepseek-v4.1-flash
+      chave: env:OPENCODE_API_KEY
+      headers: { x-opencode-session: "<id único por sessão, obrigatório>" }
+      regra: R18
+    - id: opencode-go-reserva
+      prioridade: 4
+      uso: reserva da outra conta
+      chave: pendente
+      regra: R19
+    - id: opencode-zen
+      prioridade: 5
+      uso: só com saldo
+      base_url: https://opencode.ai/zen/v1
+      chave: env:OPENCODE_API_KEY
+      condicao: só com crédito
+      regra: R20
+
+# ---------- Agentes e padrões: ver agents.yaml (como workers/ no spec) ----------
+x-agentes: agents.yaml
+x-padroes: agents.yaml
+
+# ---------- Fluxo (blueprint no spec) ----------
+blueprint:
+  worker: grok-bot
+  start: { to: [entrada] }
+  stages:
+    entrada:
+      worker: planejador-gemini
+      description: Gemini @planejador exporta o plano para Google Doc (GEMINI-PLANO-V1); Apps Script envia ao webhook.
+      to: [refinamento]
+    refinamento:
+      worker: refinador
+      description: DeepSeek refina o plano e cria os cards no quadro.
+      x-roteador: agents.yaml#x-padroes/roteador   # classifica cada card e escolhe o padrão
+      outputs: dúvidas -> owner/human; tarefas -> worker/backlog
+      to: [implementacao]
+    implementacao:
+      worker: deepseek-worker
+      description: Executa o card; respeita interruptor #5 e o limite das 01:00.
+      to: [checagens]
+    checagens:
+      worker: grok-bot
+      description: Checagens automáticas sem modelo (portão de qualidade para sites, R10).
+      x-prova_real:  # R34
+        exige: prova que usa o app ou a página real como o usuário usa, com seletores estáveis
+        captura: [ação, estado resultante, efeitos colaterais]
+        nao_basta: só páginas de teste isoladas
+        skill: <projeto>/.cursor/skills/verify-<app>/ (criada com create-verification-skill)
+        regra: prova que nunca foi executada é rascunho
+      to:
+        - if: reprovou
+          to: revisao
+        - to: revisao
+    revisao:
+      worker: revisor
+      description: Revisor devolve só defeitos bloqueantes; ressalvas vão ao Pablo com a entrega.
+      to:
+        - if: aprovado
+          to: recibo
+        - if: devolvido e devolucoes < 2
+          to: implementacao
+        - to: recibo        # 2 devoluções atingidas -> vai ao humano
+    recibo:
+      worker: grok-bot
+      description: Monta o recibo R33 em HTML antes de entregar ao Pablo.
+      x-inclui: [verificação no app real (R34), tabela do decisions.tsv (R35), O que pode quebrar (R36)]
+      to: [aprovacao]
+    aprovacao:
+      worker: pablo
+      gates:
+        ok-do-pablo:
+          prompt: Ver o recibo e aprovar, devolver ou cancelar.
+          outputs: aprovado | devolvido | cancelado
+      to: end
+
+# ---------- Avaliação (scorers no spec) ----------
+scorers:
+  juiz-portao:
+    name: juiz-portao
+    stages: [revisao]
+    model: qwen4-35b-a3b
+    x-reserva:
+      modelo: gemma-4-31b
+      nota: não está no Token Pass; na prática não há juiz reserva
+    labels:
+      - { value: aprovado, score: 1.0 }
+      - { value: ressalva, score: 0.7 }     # não bloqueia; vai ao Pablo com a entrega
+      - { value: defeito-bloqueante, score: 0.0 }
+    passingScore: 0.7
+    x-criterios:
+      - requisitos escritos antes, com prova observável (R32)
+      - checagens automáticas passaram (R10)
+      - regras de site quando for site (R25–R29)
+      - nada aplicado em /workspace/fabrica ou produção sem ok (R08)
+      - nenhum segredo em log, card ou arquivo (R15)
+    x-revisor:
+      devolve_so: defeitos bloqueantes
+      ressalvas: vão ao Pablo com a entrega
+      max_devolucoes: 2
+      depois_disso: card vai para humano
+      apos_rodadas: 3
+      apos_3_rodadas: [mudar de abordagem, revisar só o que mudou, agrupar erros parecidos]
+
+# ---------- Comparação de modelos (benchmarks no spec), só declarativo ----------
+benchmarks:
+  comparar-modelos:
+    name: comparar-modelos
+    stage: implementacao
+    description: Dois ou mais modelos fazem o mesmo card; o mesmo juiz avalia com os mesmos critérios.
+    x-mesmo-card: true
+    x-scorers: [juiz-portao]          # mesmos critérios para todas as configurações
+    x-juiz: qwen4-35b-a3b
+    x-aplicar_resultado: false        # nada é aplicado; só compara
+    configurations:
+      - name: adaption-deepseek
+        worker: deepseek-worker
+        model: deepseek-v4.1-flash-1017
+        x-provedor: adaption
+      - name: token-pass-deepseek
+        worker: deepseek-worker
+        model: deepseek/deepseek-v4.1-flash
+        x-provedor: vercel-token-pass
+      - name: adaption-glm
+        worker: deepseek-worker
+        model: glm-5.3-flash
+        x-provedor: adaption
+    x-metricas: [aprovado_pelo_juiz, devolucoes, tempo_s, custo]
+
+# ---------- Quadro, recibo e regras de operação ----------
+x-quadro:
+  sistema: agent-kanban
+  board: demo
+  raias: [worker, owner]
+  entrada_de_planos:
+    duvida: { lane: owner, status: human }
+    tarefa: { lane: worker, status: backlog }
+  interruptor:
+    card: 5
+    titulo: Fábrica ligada
+    dono: somente o Pablo; nenhum agente mexe
+    todo: worker roda
+    backlog: termina o passo atual e para
+  parada_diaria: "01:00"
+  aplicar_mudancas: só com ok do Pablo (/workspace/fabrica e produção)
+
+x-recibo:                              # R33
+  regra: R33
+  quando: todo card que vai para humano
+  formato: HTML (Showboat + shot-scraper, diff colorido, legível no celular)
+  gerador: recibos/gen_recibo_html.py
+  url: http://<TAILNET_HOST>:8766/card-N/
+  no_card: 2 linhas de resumo + link
+  conteudo:
+    - o que mudou
+    - arquivos, com resumo do diff e caminho do patch
+    - antes e depois
+    - tabela de checagens
+    - ressalvas do revisor
+    - decisões: tabela do decisions.tsv do card (inclui as decisões não pedidas) (R35)
+    - verificação no app real (R34)
+    - O que pode quebrar (R36)
+    - como desfazer
+  decisoes:
+    arquivo: decisions.tsv   # formato show-me-your-work: ts, phase, decision, why, evidence, result
+    evidencia: ponteiro (caminho, arquivo:linha), não texto
+  blast_radius:
+    secao: O que pode quebrar
+    bullets: 3 a 6
+    gera: Adaption deepseek-v4.1-flash-1017 a partir do patch (recibos/blast_radius.py), depois conferido
+
+x-regras:
+  arquivo: regras.yaml               # R01–R36; fonte das regras, não copiadas aqui
+  referenciadas: [R02, R04, R08, R10, R15, R16, R17, R18, R19, R20, R21, R22, R25, R26, R27, R28, R29, R32, R33, R34, R35, R36]

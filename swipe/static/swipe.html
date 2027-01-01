@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Revisar cards · deslize</title>
+<link rel="icon" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/swipe.css">
+</head>
+<body data-recibos="{{RECIBOS}}">
+<header class="topo">
+  <a class="voltar" href="/?tab=needs" aria-label="Voltar ao quadro">‹ Quadro</a>
+  <h1>Revisar</h1>
+  <span id="contador" class="contador" aria-live="polite"></span>
+</header>
+
+<main>
+  <div id="pilha" class="pilha" aria-live="polite"></div>
+
+  <section id="detalhe" class="detalhe" hidden>
+    <button id="btn-desc" class="desc-toggle" type="button" aria-expanded="false" aria-controls="desc">
+      <span>Descrição</span><span id="desc-seta" class="seta">toque para abrir ▾</span>
+    </button>
+    <div id="desc" class="desc fechada"></div>
+    <a id="recibo" class="recibo" href="#" target="_blank" rel="noopener" hidden>Abrir recibo ↗</a>
+  </section>
+
+  <label class="rotulo" for="comentario">Comentário (opcional, salvo junto com a decisão)</label>
+  <textarea id="comentario" rows="2" maxlength="2000" placeholder="Escreva antes de deslizar…"></textarea>
+
+  <div class="acoes">
+    <button id="btn-esq" class="btn btn-nao" type="button">← <span id="rot-esq">devolver</span></button>
+    <button id="btn-desfazer" class="btn btn-desfazer" type="button" disabled>↶ Desfazer</button>
+    <button id="btn-dir" class="btn btn-sim" type="button"><span id="rot-dir">aprovar</span> →</button>
+  </div>
+  <p id="aviso" class="aviso" role="status" aria-live="polite"></p>
+  <p class="dica">Deslize o card para a direita para aprovar e para a esquerda para recusar. Os botões fazem o mesmo.</p>
+</main>
+
+<script src="/static/swing.js"></script>
+<script src="/static/swipe.js"></script>
+</body>
+</html>

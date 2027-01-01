@@ -1,0 +1,98 @@
+# agents.yaml: agentes da fábrica e padrões de quando usar cada abordagem (01/01/2027).
+# Separado do fabrica.yaml, como o spec separa workers/ em arquivos próprios.
+# Conceitos consolidados de fontes conhecidas (campo fonte); nada de "prompt mágico".
+# Só declarativo. Validar com: python3 fabrica_check.py
+
+# ---------- Agentes (workers no spec), movidos do fabrica.yaml ----------
+workers:
+  grok-bot:
+    workerRole: foreman
+    description: Opera a fábrica; distribui, confere e entrega. Execução pesada vai para modelos de fora (R22).
+  prosa:
+    description: Porta de conversa com o Pablo; registra pedidos e monta o resumo diário (R02).
+    runner: box
+  planejador-gemini:
+    description: Gem @planejador no Gemini; escreve o plano como Google Doc com marcador GEMINI-PLANO-V1.
+  refinador:
+    description: DeepSeek quebra o plano em tarefas e dúvidas.
+    model: deepseek-v4.1-flash-1017
+    runner: box
+  deepseek-worker:
+    description: Executa cards da raia worker (código e conteúdo) (R04).
+    model: deepseek-v4.1-flash-1017
+    runner: box
+  revisor:
+    description: Juiz do portão; nunca julga trabalho da mesma família de modelo (R21).
+    model: qwen4-35b-a3b
+    runner: box
+  pablo:
+    description: Dono; aprova, devolve e é o único que mexe no interruptor #5.
+
+# ---------- Padrões: quando usar cada abordagem ----------
+# modelo: sempre o mais barato que resolve (Adaption primeiro, R16/R22); juiz = qwen4-35b-a3b.
+x-padroes:
+  roteador:
+    descricao: Primeira decisão de cada card; escolhe um padrão pela ordem abaixo, sem modelo quando der.
+    ordem:
+      - se: ação irreversível, externa, gasto, ou falta decisão do Pablo
+        padrao: humano-no-loop
+      - se: pedido de pesquisa ou levantamento
+        padrao: pesquisa
+      - se: passos fixos e conhecidos (plano -> cards, recibo, conversão)
+        padrao: encadeamento
+      - se: partes realmente independentes, sem estado compartilhado
+        padrao: paralelo
+      - se: passos imprevisíveis, mas com critério de pronto claro
+        padrao: agente-com-ferramentas
+      - se: sempre, ao final de qualquer execução
+        padrao: avaliador-otimizador
+    modelo: sem modelo (regras); se ambíguo, 1 chamada barata na Adaption
+    fonte: https://www.anthropic.com/engineering/building-effective-agents
+
+  humano-no-loop:
+    quando: publicar, enviar, gastar, apagar, compartilhar, ou dúvida que só o Pablo responde (R08).
+    evitar_quando: trabalho interno e reversível (rascunho, prévia, staging, ajuste de card).
+    modelo: nenhum extra; o card vai para owner/human com recibo R33.
+    limite: 1 parada por decisão; silêncio nunca vale como sim.
+    exemplo: dúvidas dos planos (#32 a #37) e entregas aguardando aprovação (#4, #6, #7, #8).
+    fonte: https://www.anthropic.com/engineering/building-effective-agents
+
+  pesquisa:
+    quando: levantar fatos, preços, ferramentas ou comparar opções antes de decidir.
+    evitar_quando: a resposta já está nos arquivos da fábrica, ou exige navegador com login (preferir API).
+    modelo: barato (Adaption); busca por API.
+    limite: 1 busca rápida; aprofundar só se o Pablo pedir; sem relatório longo (R23, R24).
+    exemplo: pergunta se faz sentido adotar a Open Factory Spec (1 post + repositório).
+    fonte: https://www.anthropic.com/engineering/multi-agent-research-system
+
+  encadeamento:
+    quando: tarefa que se divide em passos fixos, cada um mais fácil que o todo (inclui planejar e depois executar).
+    evitar_quando: os passos dependem do que aparece no meio do caminho; aí use agente-com-ferramentas.
+    modelo: barato (Adaption deepseek-v4.1-flash-1017).
+    limite: até 4 passos; checagem simples entre passos quando houver.
+    exemplo: plano do Gemini -> Doc -> Apps Script -> webhook -> refinamento -> cards.
+    fonte: https://www.anthropic.com/engineering/building-effective-agents
+
+  paralelo:
+    quando: partes independentes que podem rodar ao mesmo tempo, ou várias tentativas para comparar.
+    evitar_quando: partes que dependem umas das outras ou mexem no mesmo arquivo; enxame gasta ~15x mais tokens.
+    modelo: barato (Adaption), uma chamada por parte.
+    limite: até 3 partes; comparação de modelos só pelo benchmark comparar-modelos.
+    exemplo: recibos dos cards #4, #6, #7 e #8 gerados separadamente.
+    fonte: https://www.anthropic.com/engineering/multi-agent-research-system
+
+  agente-com-ferramentas:
+    quando: problema aberto em que não dá para prever os passos (depurar, mexer em vários arquivos).
+    evitar_quando: existe caminho fixo, ou a tarefa pede navegador quando há API ou passo manual curto (R24).
+    modelo: barato (Adaption); Token Pass se houver dado de cliente ou a Adaption falhar.
+    limite: para às 01:00; após 3 rodadas sem avanço, mudar de abordagem.
+    exemplo: corrigir o gerador de recibos HTML que quebrava o bloco bash.
+    fonte: https://www.anthropic.com/engineering/building-effective-agents
+
+  avaliador-otimizador:
+    quando: há critério claro de pronto e o retorno do revisor melhora a entrega (R32).
+    evitar_quando: não há critério verificável, ou a checagem automática já decide sozinha.
+    modelo: execução barata; revisão pelo juiz qwen4-35b-a3b (R21).
+    limite: revisor devolve só defeito bloqueante, no máximo 2 vezes; depois vai para humano.
+    exemplo: worker gera regras.yaml, gate.py confere, devolve até passar, depois status human.
+    fonte: https://www.anthropic.com/engineering/building-effective-agents

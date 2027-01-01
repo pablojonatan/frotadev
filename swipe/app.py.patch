@@ -1,0 +1,29 @@
+--- a/agent_kanban/server/app.py
++++ b/agent_kanban/server/app.py
+@@ -157,7 +157,7 @@
+ MACHINE_PATHS = frozenset({"/mcp", "/api/rpc"})
+ # Served without credentials: the static shell, and the paths other subsystems authenticate themselves
+ # (health probes, signature-checked webhooks, the login flow).
+-PAGES = frozenset({"/", "/index.html", "/guide", "/privacy", *landing_routes.FILES})
++PAGES = frozenset({"/", "/index.html", "/guide", "/privacy", "/swipe", *landing_routes.FILES})  # /swipe: prototipo de revisao por deslize
+ # /guide: public client/MCP setup page; /privacy: public privacy policy; the crawler files: routes/landing.py
+ EXEMPT_PATHS = PAGES
+ EXEMPT_PREFIXES = ("/static/", "/healthz", "/readyz", "/hooks/", "/auth/", *oauth_routes.PREFIXES)
+@@ -586,6 +586,17 @@
+         if path in ("/guide", "/privacy"):  # guide.js fills in the address on /guide
+             page = "guide.html" if path == "/guide" else "privacy.html"
+             return self._send_file(os.path.join(STATIC_DIR, page), csp=True, fill={"{{VERSION}}": __version__})
++        if path == "/swipe":
++            # Prototipo: revisao por deslize. {{RECIBOS}} = ids com pasta card-N em /opt/akdemo/recibos.
++            try:
++                recibos = sorted(
++                    int(n[5:]) for n in os.listdir("/opt/akdemo/recibos") if n.startswith("card-") and n[5:].isdigit()
++                )
++            except OSError:
++                recibos = []
++            return self._send_file(
++                os.path.join(STATIC_DIR, "swipe.html"), csp=True, fill={"{{RECIBOS}}": ",".join(map(str, recibos))}
++            )
+         if path.startswith("/static/"):
+             p = _static_path(path[len("/static/") :])
+             if p is None:
